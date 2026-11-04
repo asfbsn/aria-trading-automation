@@ -72,7 +72,7 @@ LOCK_FILE="${LOCK_FILE:-$ARIA_HOME/state/daily-scan.lock}"
 # live (this session's cwd). Run from here so relative paths resolve.
 CLAUDE_PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$HOME/Projects/aria-trading}"
 CLAUDE_BIN="${CLAUDE_BIN:-claude}"
-CLAUDE_MODEL="${CLAUDE_MODEL:-claude-opus-4-8}"
+CLAUDE_MODEL="${CLAUDE_MODEL:-claude-sonnet-5-5}"
 
 # Read-only IBKR option-chain tools (to verify PRIME R/R against LIVE prices)
 # + Read on the static universe file + the scoped compute_signal.py Bash prefix.
@@ -311,6 +311,7 @@ fi
 printf '%s' "$PROMPT" | timeout "${CLAUDE_TIMEOUT:-45m}" "$CLAUDE_BIN" \
   --print \
   --model "$CLAUDE_MODEL" \
+  --effort medium \
   --permission-mode default \
   --allowedTools "$CLAUDE_ALLOWED_TOOLS" \
   --settings '{"enabledPlugins":{"claude-mem@thedotmack":false}}' \

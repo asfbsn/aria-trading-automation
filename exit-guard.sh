@@ -26,7 +26,7 @@ LOCK_FILE="${LOCK_FILE:-$ARIA_HOME/state/exit-guard.lock}"
 
 CLAUDE_PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$HOME/Projects/aria-trading}"
 CLAUDE_BIN="${CLAUDE_BIN:-claude}"
-CLAUDE_MODEL="${CLAUDE_MODEL:-claude-opus-4-8}"
+CLAUDE_MODEL="${CLAUDE_MODEL:-claude-sonnet-5-5}"
 
 # Read-only IBKR tools for positions, price history, and option snapshots.
 # search_contracts added 2026-08-27: get_price_history needs a resolved
@@ -180,6 +180,7 @@ trap 'rm -f "$RUN_OUTPUT"' EXIT
 printf '%s' "$PROMPT" | timeout "${CLAUDE_TIMEOUT:-5m}" "$CLAUDE_BIN" \
   --print \
   --model "$CLAUDE_MODEL" \
+  --effort medium \
   --permission-mode default \
   --allowedTools "$CLAUDE_ALLOWED_TOOLS" \
   --settings '{"enabledPlugins":{"claude-mem@thedotmack":false}}' \

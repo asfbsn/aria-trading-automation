@@ -11,7 +11,7 @@ STATE_DIR="$ARIA_HOME/state"
 PROMPT_FILE="$ARIA_HOME/prompts/bull-put-spread-ghost.md"
 LOCK_FILE="$STATE_DIR/daily-scan-ghost.lock"
 CLAUDE_BIN="${CLAUDE_BIN:-claude}"
-CLAUDE_MODEL="${CLAUDE_MODEL:-claude-opus-4-8}"
+CLAUDE_MODEL="${CLAUDE_MODEL:-claude-sonnet-5-5}"
 readonly GHOST_ALLOWED_TOOLS="\
 Read(/${ARIA_HOME}/state/scratch/ghost_prescreen_*.json),\
 Edit(/${ARIA_HOME}/state/scratch/ghost_quote_*.json),\
@@ -192,6 +192,7 @@ fi
 printf '%s' "$PROMPT" | timeout "${CLAUDE_TIMEOUT:-15m}" "$CLAUDE_BIN" \
   --print \
   --model "$CLAUDE_MODEL" \
+  --effort medium \
   --permission-mode default \
   --allowedTools "$GHOST_ALLOWED_TOOLS" \
   --settings '{"enabledPlugins":{"claude-mem@thedotmack":false}}' \

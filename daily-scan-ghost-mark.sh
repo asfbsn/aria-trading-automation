@@ -16,7 +16,7 @@ STATE_DIR="$ARIA_HOME/state"
 PROMPT_FILE="$ARIA_HOME/prompts/bull-put-spread-ghost-mark.md"
 LOCK_FILE="$STATE_DIR/daily-scan-ghost-mark.lock"
 CLAUDE_BIN="${CLAUDE_BIN:-claude}"
-CLAUDE_MODEL="${CLAUDE_MODEL:-claude-opus-4-8}"
+CLAUDE_MODEL="${CLAUDE_MODEL:-claude-sonnet-5-5}"
 # NOTE: Read/Edit path rules must start with "/" + the absolute path (=> "//home/...") to be ABSOLUTE; a bare
 # "/home/..." is resolved relative to the project root and never matches (first real mark run 2026-10-01: every
 # scratch write and logger call was denied). daily-scan-ghost.sh uses the same form.
@@ -242,6 +242,7 @@ while :; do
   printf '%s' "$PROMPT" | timeout "${ATTEMPT_TIMEOUT}s" "$CLAUDE_BIN" \
     --print \
     --model "$CLAUDE_MODEL" \
+    --effort medium \
     --permission-mode default \
     --allowedTools "$GHOST_MARK_ALLOWED_TOOLS" \
     --settings '{"enabledPlugins":{"claude-mem@thedotmack":false}}' \
