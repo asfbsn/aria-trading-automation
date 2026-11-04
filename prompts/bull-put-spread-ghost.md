@@ -177,8 +177,8 @@ and git_dirty from GIT_DIRTY. Replace resolved/quote nulls only with verified
 observations. Preserve unavailable prescreen values.
 
 ## Output
-End with exactly one summary line, nothing else:
-`PROCESSED: <count> ACCEPTED: <count> REJECTED: <count>`
+End with exactly one summary line, nothing else, as plain text (no backticks, no markdown):
+PROCESSED: <count> ACCEPTED: <count> REJECTED: <count>
 Processed counts each DISTINCT candidate from the prescreen output that received at
 least one logger outcome this run — count a candidate once even if a retry needed more
 than one logger call for it, never the raw call count. Accepted and rejected count only

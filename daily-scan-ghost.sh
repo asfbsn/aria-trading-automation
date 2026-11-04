@@ -235,7 +235,7 @@ assert not unexpected, f'Unexpected candidate_ids in observations: {sorted(unexp
 terminal = {row['candidate_id']: row for row in observations}
 counts = Counter(row['outcome'] for row in terminal.values())
 lines = Path(sys.argv[2]).read_text().strip().splitlines()
-summary = re.fullmatch(r'PROCESSED: (\d+) ACCEPTED: (\d+) REJECTED: (\d+)', lines[-1] if lines else '')
+summary = re.fullmatch(r'PROCESSED: (\d+) ACCEPTED: (\d+) REJECTED: (\d+)', lines[-1].strip().strip('`').strip() if lines else '')
 assert summary and tuple(map(int, summary.groups())) == (len(terminal), counts['accepted'], counts['rejected']), 'Missing or incorrect summary'
 # Systemic quote rejections (outside market hours, frozen/delayed data, bad timestamps) mean the run could not
 # observe anything real: fail it instead of writing a "Done" line. Ordinary per-candidate rejections
