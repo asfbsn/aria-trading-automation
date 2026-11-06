@@ -133,6 +133,16 @@ timeout 5m "$ARIA_HOME/scripts/backtest/.venv/bin/python3" \
     echo "[$RUN_TS] WARNING: fetch_settled_closes.py failed (exit $?); continuing with unmeasured structural check" >>"$ERR_FILE"
 }
 
+# Close positions whose expiry has passed at intrinsic value (exit_reason=expired_settled) before listing:
+# otherwise a contract that no longer quotes is rejected daily and trips systemic_failure (2026-11-05).
+# A fetch failure leaves the position open (visible as SKIPPED) and never aborts the run.
+timeout 5m "$ARIA_HOME/scripts/backtest/.venv/bin/python3" \
+  "$ARIA_HOME/scripts/ghost/ghost_exit_logger.py" --settle-expired "$TODAY" \
+  --run-id "ghost_settle_${TODAY}" --git-head "$(git rev-parse HEAD)" \
+  --git-dirty "$([ -n "$(git status --porcelain)" ] && echo true || echo false)" \
+  --code-version-hash "$(sha256sum scripts/ghost/ghost_exit_logger.py | cut -d' ' -f1)" \
+  >>"$ERR_FILE" 2>&1 || echo "[$RUN_TS] WARNING: expiry settlement failed (exit $?); continuing" >>"$ERR_FILE"
+
 # Wrapper-only FULL list (large: ~1.8K chars per position). The Claude session must NOT read it: the Read tool
 # truncates a single long line at ~42K chars, which aborted the 2026-10-05 and 2026-10-06 runs (33/37 positions).
 OPEN_POSITIONS_FILE="$STATE_DIR/scratch/ghost_open_full_${TODAY}.json"
@@ -304,7 +314,12 @@ terminal = {row['candidate_id']: row for row in observations}
 counts = Counter(row['outcome'] for row in terminal.values())
 lines = Path(sys.argv[2]).read_text().strip().splitlines()
 summary = re.fullmatch(r'PROCESSED: (\d+) MARKED: (\d+) EXITED: (\d+)', lines[-1] if lines else '')
-assert summary and tuple(map(int, summary.groups())) == (len(terminal), counts['marked'], counts['exited']), 'Missing or incorrect summary'
+assert summary, 'Missing or malformed summary line'
+# The ledger, not the model's arithmetic, is the truth (2026-11-05: Sonnet wrote PROCESSED 16 for 17 distinct
+# candidates with every id observed). Coverage is asserted above; a count mismatch is warned, not fatal.
+truth = (len(terminal), counts['marked'], counts['exited'])
+if tuple(map(int, summary.groups())) != truth:
+    print(f'WARNING: model summary {summary.group(0)!r} != ledger PROCESSED: {truth[0]} MARKED: {truth[1]} EXITED: {truth[2]}', file=sys.stderr)
 # A run in which every mark was rejected (or any rejection was systemic, e.g. outside market hours) is a
 # FAILED run, not a "Done" run (2026-09-18: 10/10 outside-hours rejections still wrote the Done line).
 from scripts.ghost.ghost_reconcile import systemic_failure

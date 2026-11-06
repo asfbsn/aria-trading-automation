@@ -355,6 +355,69 @@ def open_candidate_ids(state_dir, ready_to_mark_only=False):
         return candidates
 
 
+def yfinance_close_on(ticker, session):
+    """Settled close of `ticker` on exactly `session` (YYYY-MM-DD), or None."""
+    from datetime import timedelta
+    import yfinance as yf
+    day = date.fromisoformat(session)
+    hist = yf.Ticker(ticker.replace(' ', '-')).history(
+        start=day.isoformat(), end=(day + timedelta(days=1)).isoformat(), interval='1d', auto_adjust=False)
+    if hist is None or hist.empty or 'Close' not in hist.columns:
+        return None
+    if hist.index[-1].strftime('%Y-%m-%d') != session:
+        return None
+    close = float(hist['Close'].iloc[-1])
+    return close if math.isfinite(close) and close > 0 else None
+
+
+def settle_expired(state_dir, as_of, run_id, provenance, close_fn=yfinance_close_on):
+    """Close every open position whose resolved_expiry is before `as_of` at expiry intrinsic value.
+
+    Without this, a position the quote validator rejected through its DTE-7 time stop (e.g. a far-OTM leg
+    quoted bid=0) stays open forever and is rejected daily as a stale-contract quote, which tripped
+    systemic_failure on 2026-11-05. exit_reason=expired_settled keeps these apart from quote-based exits:
+    the strategy would have closed them earlier, so their P&L is the expiry outcome, not a rule exit.
+    shortcut: ignores early assignment and pin risk; intrinsic from the expiry-day settled close.
+    Returns (settled, skipped) lists; a position with no usable close stays open and is skipped.
+    """
+    state_dir = Path(state_dir)
+    settled, skipped = [], []
+    with (state_dir / '.logger.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        exits = state_dir / 'ghost_exits.csv'
+        ensure_header(exits, EXIT_FIELDS)
+        exited = {row['candidate_id'] for row in rows(exits)}
+        for entry in rows(state_dir / 'ghost_entries.csv'):
+            expiry = entry.get('resolved_expiry') or ''
+            if entry['candidate_id'] in exited or not expiry or expiry >= as_of:
+                continue
+            try:
+                short, long_ = float(entry['resolved_short_strike']), float(entry['resolved_long_strike'])
+                credit = float(entry['credit_mid'])
+                close = close_fn(entry['ticker'], expiry)
+            except Exception as error:  # noqa: BLE001 -- one bad row or fetch must not block the rest
+                skipped.append((entry['candidate_id'], f'{type(error).__name__}: {error}'))
+                continue
+            if close is None or not (credit > 0 and short > long_):
+                skipped.append((entry['candidate_id'], 'no_settled_close' if close is None else 'bad_entry_fields'))
+                continue
+            intrinsic = min(max(short - close, 0.0), short - long_)
+            pnl = credit - intrinsic
+            append(exits, EXIT_FIELDS, {
+                **provenance, 'run_id': run_id, 'exit_date': expiry, 'candidate_id': entry['candidate_id'],
+                'ticker': entry['ticker'], 'trade_date': entry['trade_date'], 'dte_at_exit': 0,
+                'exit_reason': 'expired_settled', 'credit_mid': credit, 'cost_to_close_mid': intrinsic,
+                'cost_to_close_natural': intrinsic, 'displayed_crossing_cost_per_leg_close': 0,
+                'realized_pnl_mid': pnl, 'pct_max_profit_captured': pnl / credit,
+                'settled_close_used': close, 'settled_close_session_date': expiry,
+                'settled_close_source': 'yfinance' if close_fn is yfinance_close_on else 'injected',
+                'settled_close_retrieved_ts_utc': datetime.now(timezone.utc).isoformat(),
+                'structural_source': 'expiry_settlement'})
+            exited.add(entry['candidate_id'])
+            settled.append((entry['candidate_id'], entry['ticker'], expiry, close, round(pnl, 4)))
+    return settled, skipped
+
+
 def self_test():
     from unittest.mock import patch
     from scripts.ghost.ghost_fill_logger import ENTRY_FIELDS
@@ -909,7 +972,31 @@ def self_test():
                 lambda s: test_fixture6_conids_flow_through_list_open(s), '2026-10-16'),
             ('fixture 8: unresolved row excluded from ready-to-mark set',
                 lambda s: test_fixture8_unresolved_row_handling(s), '2026-10-16'),
+            ('expiry settlement: past-expiry positions closed at intrinsic, idempotent',
+                lambda s: expiry_settlement(s), '2026-10-16'),
         ])
+        def expiry_settlement(state):
+            # seed() made 'first' (expiry 2026-10-16, no long strike): bad_entry_fields, stays open.
+            for cid, expiry, close in (('otm', '2026-10-23', 110.0), ('itm', '2026-10-23', 97.0),
+                                       ('deep', '2026-10-23', 80.0), ('nodata', '2026-10-23', None),
+                                       ('today', '2026-11-05', 50.0)):
+                append(state / 'ghost_entries.csv', ENTRY_FIELDS,
+                       dict(candidate_id=cid, ticker=cid.upper(), trade_date='2026-09-16', credit_mid=2,
+                            resolved_expiry=expiry, resolved_short_strike=100, resolved_long_strike=95))
+            closes = {'OTM': 110.0, 'ITM': 97.0, 'DEEP': 80.0, 'NODATA': None, 'TODAY': 50.0}
+            prov = dict(code_version_hash='test', git_head='test', git_dirty=False)
+            settled, skipped = settle_expired(state, '2026-11-05', 'settle_test', prov,
+                                              close_fn=lambda t, d: closes[t])
+            got = {cid: pnl for cid, _, _, _, pnl in settled}
+            assert got == {'otm': 2.0, 'itm': -1.0, 'deep': -3.0}, got
+            assert {cid for cid, _ in skipped} == {'first', 'nodata'}, skipped
+            exit_rows = {r['candidate_id']: r for r in rows(state / 'ghost_exits.csv')}
+            assert exit_rows['itm']['exit_reason'] == 'expired_settled'
+            assert exit_rows['itm']['exit_date'] == '2026-10-23'
+            assert float(exit_rows['itm']['cost_to_close_mid']) == 3.0
+            assert {p['candidate_id'] for p in open_candidate_ids(state)} == {'first', 'nodata', 'today'}
+            again, _ = settle_expired(state, '2026-11-05', 'settle_test', prov, close_fn=lambda t, d: closes[t])
+            assert again == [] and len(rows(state / 'ghost_exits.csv')) == 3
         def test_fixture6_conids_flow_through_list_open(state):
             append(state / 'ghost_entries.csv', ENTRY_FIELDS,
                    dict(candidate_id='conid_pos', ticker='TEST', trade_date='2026-09-16',
@@ -963,11 +1050,27 @@ def main():
     group.add_argument('--input', type=Path)
     group.add_argument('--self-test', action='store_true')
     group.add_argument('--list-open', action='store_true')
+    group.add_argument('--settle-expired', metavar='AS_OF',
+                       help='Close open positions with resolved_expiry before AS_OF (YYYY-MM-DD, New York)')
     parser.add_argument('--ready-to-mark', action='store_true',
                         help='Filter --list-open to positions ready to mark (with valid contract IDs)')
+    parser.add_argument('--run-id', default='', help='run_id for --settle-expired rows')
+    parser.add_argument('--git-head', default='')
+    parser.add_argument('--git-dirty', default='')
+    parser.add_argument('--code-version-hash', default='')
     args = parser.parse_args()
     if args.self_test:
         return self_test()
+    if args.settle_expired:
+        date.fromisoformat(args.settle_expired)
+        settled, skipped = settle_expired(
+            ROOT / 'state/ghost', args.settle_expired, args.run_id or f'ghost_settle_{args.settle_expired}',
+            dict(code_version_hash=args.code_version_hash, git_head=args.git_head, git_dirty=args.git_dirty))
+        for row in settled:
+            print('SETTLED candidate=%s ticker=%s expiry=%s close=%s pnl_mid=%s' % row)
+        for cid, why in skipped:
+            print(f'SKIPPED candidate={cid} reason={why}', file=sys.stderr)
+        return 0
     if args.list_open:
         print(json.dumps(open_candidate_ids(ROOT / 'state/ghost', ready_to_mark_only=args.ready_to_mark)))
         return 0
