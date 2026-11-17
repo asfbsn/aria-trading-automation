@@ -109,7 +109,7 @@ printf '%s' "$PROMPT" | timeout "$IV_CAPTURE_TIMEOUT" "$CLAUDE_BIN" \
   --restricted \
   --tools "Read" \
   --allowedTools "$IV_CAPTURE_ALLOWED_TOOLS" \
-  --settings '{"enabledPlugins":{"claude-mem@thedotmack":false}}' \
+  --settings '{"enabledPlugins":{"claude-mem@thedotmack":false,"context-mode@context-mode":false}}' \
   --model "$IV_CAPTURE_MODEL" \
   >"$STREAM_FILE"
 CLAUDE_EC=${PIPESTATUS[1]}
