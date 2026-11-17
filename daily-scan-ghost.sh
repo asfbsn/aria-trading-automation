@@ -195,7 +195,7 @@ printf '%s' "$PROMPT" | timeout "${CLAUDE_TIMEOUT:-15m}" "$CLAUDE_BIN" \
   --effort medium \
   --permission-mode default \
   --allowedTools "$GHOST_ALLOWED_TOOLS" \
-  --settings '{"enabledPlugins":{"claude-mem@thedotmack":false}}' \
+  --settings '{"enabledPlugins":{"claude-mem@thedotmack":false,"context-mode@context-mode":false}}' \
   >"$RUN_OUTPUT" 2>>"$ERR_FILE"
 CLAUDE_EC=${PIPESTATUS[1]}
 set -e

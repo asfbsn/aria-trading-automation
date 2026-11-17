@@ -255,7 +255,7 @@ while :; do
     --effort medium \
     --permission-mode default \
     --allowedTools "$GHOST_MARK_ALLOWED_TOOLS" \
-    --settings '{"enabledPlugins":{"claude-mem@thedotmack":false}}' \
+    --settings '{"enabledPlugins":{"claude-mem@thedotmack":false,"context-mode@context-mode":false}}' \
     >"$RUN_OUTPUT" 2>>"$ERR_FILE"
   CLAUDE_EC=${PIPESTATUS[1]}
   cat "$RUN_OUTPUT" >>"$LOG_FILE"
