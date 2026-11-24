@@ -13,6 +13,7 @@ Usage:
 import sys
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import yfinance as yf
 
@@ -133,6 +134,172 @@ def run_tier(tier_name: str, engine: BearCallSpreadSignalEngine, loader: YFLoade
     return stats
 
 
+def apply_costs_and_regime(
+    trades_df: pd.DataFrame,
+    spy_close: pd.Series | pd.DataFrame,
+) -> pd.DataFrame:
+    """Computes spread-level P&L under zero, standard, and ghost friction,
+    and classifies entry regime relative to SPY's 150-day SMA of closes.
+
+    Returns one row per spread (code, entry_date) with:
+      - entry_credit: per share, opening sell price minus opening buy price.
+      - pnl_zero: spread P&L computed by the backtest engine.
+      - pnl_standard: pnl_zero minus $5/leg at entry ($10/spread), minus $5/leg
+        for any exit that is a rule-based close. Scaled by contract count.
+      - pnl_ghost: pnl_zero minus 0.53 * entry_credit * 100 * contracts, minus
+        the same exit friction as standard.
+      - regime: 'below' if SPY close on the last trading day on or before entry_date
+        is below its 150-day simple moving average of closes, else 'above'.
+    """
+    result_cols = [
+        "code", "entry_date", "entry_credit", "pnl_zero",
+        "pnl_standard", "pnl_ghost", "regime",
+    ]
+    if trades_df is None or trades_df.empty:
+        return pd.DataFrame(columns=result_cols)
+
+    # Normalize SPY close series and compute 150-day simple moving average
+    if isinstance(spy_close, pd.DataFrame):
+        if "close" in spy_close.columns:
+            s_close = spy_close["close"]
+        elif "Close" in spy_close.columns:
+            s_close = spy_close["Close"]
+        else:
+            s_close = spy_close.iloc[:, 0]
+    else:
+        s_close = spy_close
+
+    s_close = s_close.dropna().copy()
+    s_close.index = pd.to_datetime(s_close.index)
+    if getattr(s_close.index, "tz", None) is not None:
+        s_close.index = s_close.index.tz_localize(None)
+    s_close.index = s_close.index.normalize()
+    s_close = s_close.sort_index()
+    spy_sma150 = s_close.rolling(window=150).mean()
+
+    # Exclude non-fill rows like rejected_margin
+    valid_trades = trades_df[trades_df["side"] != "rejected_margin"].copy()
+    if valid_trades.empty:
+        return pd.DataFrame(columns=result_cols)
+
+    records = []
+    for (code, entry_date), group in valid_trades.groupby(["code", "entry_date"], sort=False):
+        sell_rows = group[group["side"] == "sell"]
+        buy_rows = group[group["side"] == "buy"]
+
+        if sell_rows.empty or buy_rows.empty:
+            continue
+
+        sell_price = float(sell_rows.iloc[0]["price"])
+        buy_price = float(buy_rows.iloc[0]["price"])
+        entry_credit = sell_price - buy_price
+
+        contracts = int(abs(sell_rows.iloc[0]["qty"]))
+        if contracts <= 0:
+            contracts = 1
+
+        exit_rows = group[group["side"].isin(["expire", "exercise", "early_exercise", "close"])]
+        if not exit_rows.empty:
+            pnl_zero = float(exit_rows["pnl"].sum())
+        else:
+            pnl_zero = float(group["pnl"].sum())
+
+        # In options_portfolio.py, rule-based closes have side == 'close'.
+        # Expiry ('expire') and exercise ('exercise', 'early_exercise') pay nothing.
+        close_rows = group[group["side"] == "close"]
+        num_close_legs = len(close_rows)
+        exit_friction = num_close_legs * 5.0 * contracts
+
+        entry_friction_std = 2 * 5.0 * contracts
+        pnl_standard = pnl_zero - entry_friction_std - exit_friction
+
+        entry_friction_ghost = 0.53 * entry_credit * 100.0 * contracts
+        pnl_ghost = pnl_zero - entry_friction_ghost - exit_friction
+
+        # Determine SPY regime at entry date
+        entry_dt = pd.to_datetime(entry_date)
+        if getattr(entry_dt, "tzinfo", None) is not None:
+            entry_dt = entry_dt.tz_localize(None)
+        entry_dt = entry_dt.normalize()
+
+        past_spy = s_close.loc[s_close.index <= entry_dt]
+        if past_spy.empty:
+            regime = "above"
+        else:
+            last_date = past_spy.index[-1]
+            close_val = float(s_close.loc[last_date])
+            sma_val = float(spy_sma150.loc[last_date])
+            if np.isnan(sma_val):
+                regime = "above"
+            elif close_val < sma_val:
+                regime = "below"
+            else:
+                regime = "above"
+
+        records.append({
+            "code": code,
+            "entry_date": entry_date,
+            "entry_credit": round(entry_credit, 4),
+            "pnl_zero": round(pnl_zero, 4),
+            "pnl_standard": round(pnl_standard, 4),
+            "pnl_ghost": round(pnl_ghost, 4),
+            "regime": regime,
+        })
+
+    out_df = pd.DataFrame(records, columns=result_cols)
+    if not out_df.empty:
+        out_df["_sort_dt"] = pd.to_datetime(out_df["entry_date"])
+        out_df = out_df.sort_values(by=["_sort_dt", "code"]).drop(columns=["_sort_dt"]).reset_index(drop=True)
+    return out_df
+
+
+def compute_split_metrics(pnl_series: pd.Series) -> dict:
+    n = len(pnl_series)
+    if n == 0:
+        return {
+            "spread_count": 0,
+            "avg_pnl": 0.0,
+            "win_rate": 0.0,
+            "worst_single_spread": 0.0,
+            "max_drawdown": 0.0,
+            "notes": "insufficient evidence",
+        }
+    avg_pnl = float(pnl_series.mean())
+    win_rate = float((pnl_series > 0).sum() / n)
+    worst_spread = float(pnl_series.min())
+
+    cum = np.array([0.0] + list(pnl_series.cumsum()))
+    peak = np.maximum.accumulate(cum)
+    max_dd = float((cum - peak).min())
+    notes = "insufficient evidence" if n < 30 else ""
+
+    return {
+        "spread_count": n,
+        "avg_pnl": round(avg_pnl, 2),
+        "win_rate": round(win_rate, 4),
+        "worst_single_spread": round(worst_spread, 2),
+        "max_drawdown": round(max_dd, 2),
+        "notes": notes,
+    }
+
+
+def print_costs_regime_table(window_name: str, summary_df: pd.DataFrame):
+    print(f"\n\n{'=' * 110}")
+    print(f"COSTS & REGIME SUMMARY: {window_name}")
+    print(f"{'=' * 110}")
+    header = f"{'Tier':<18} | {'Cost Level':<12} | {'Split':<8} | {'Count':<7} | {'Avg P&L':<10} | {'Win Rate':<10} | {'Worst':<10} | {'Max DD':<10} | {'Notes'}"
+    print(header)
+    print("-" * len(header))
+    for _, row in summary_df.iterrows():
+        wr_str = f"{row['win_rate']:.1%}" if row['spread_count'] > 0 else "0.0%"
+        print(
+            f"{row['tier']:<18} | {row['cost_level']:<12} | {row['split']:<8} | "
+            f"{row['spread_count']:<7} | {row['avg_pnl']:<10.2f} | {wr_str:<10} | "
+            f"{row['worst_single_spread']:<10.2f} | {row['max_drawdown']:<10.2f} | {row['notes']}"
+        )
+    print(f"{'=' * 110}\n")
+
+
 def print_comparison_table(window_name: str, all_stats: list[dict]):
     print(f"\n\n{'=' * 100}")
     print(f"FINAL COMPARISON: {window_name}")
@@ -198,8 +365,144 @@ def main():
             tier_run_dir = base_run_dir / window_folder / name
             window_stats.append(run_tier(name, engine, loader, tier_run_dir, config))
 
+        # Fetch SPY daily closes once per window (300 calendar days before window start for warmup)
+        window_start_dt = pd.to_datetime(start_date)
+        spy_start = str((window_start_dt - pd.Timedelta(days=300)).date())
+        spy_data = loader.fetch(["SPY"], spy_start, end_date)
+        if "SPY" not in spy_data or spy_data["SPY"].empty:
+            raise RuntimeError(f"Failed to fetch SPY data for window {window_folder}")
+        spy_close = spy_data["SPY"]["close"]
+
+        # Compute costs and regime summary
+        summary_records = []
+        cost_levels = [
+            ("zero", "pnl_zero"),
+            ("standard", "pnl_standard"),
+            ("ghost", "pnl_ghost"),
+        ]
+        splits = ["all", "below", "above"]
+
+        for name, _ in tiers:
+            tier_run_dir = base_run_dir / window_folder / name
+            trades_path = tier_run_dir / "artifacts" / "trades.csv"
+            if trades_path.exists() and trades_path.stat().st_size > 0:
+                trades_df = pd.read_csv(trades_path)
+            else:
+                trades_df = pd.DataFrame()
+
+            spreads_df = apply_costs_and_regime(trades_df, spy_close)
+
+            for cost_name, pnl_col in cost_levels:
+                for split_name in splits:
+                    if split_name == "all":
+                        sub = spreads_df
+                    elif split_name == "below":
+                        sub = spreads_df[spreads_df["regime"] == "below"]
+                    else:
+                        sub = spreads_df[spreads_df["regime"] == "above"]
+
+                    pnl_series = (
+                        sub.sort_values(by="entry_date")[pnl_col]
+                        if not sub.empty
+                        else pd.Series(dtype=float)
+                    )
+                    m = compute_split_metrics(pnl_series)
+                    summary_records.append({
+                        "tier": name,
+                        "cost_level": cost_name,
+                        "split": split_name,
+                        "spread_count": m["spread_count"],
+                        "avg_pnl": m["avg_pnl"],
+                        "win_rate": m["win_rate"],
+                        "worst_single_spread": m["worst_single_spread"],
+                        "max_drawdown": m["max_drawdown"],
+                        "notes": m["notes"],
+                    })
+
+        summary_df = pd.DataFrame(summary_records)
+        summary_out_path = base_run_dir / window_folder / "summary_costs_regime.csv"
+        summary_df.to_csv(summary_out_path, index=False)
+        print_costs_regime_table(window_label, summary_df)
         print_comparison_table(window_label, window_stats)
 
 
+def run_self_test():
+    print("=== SELF-TEST: run_bear_backtest.py ===")
+
+    # Hermetic synthetic SPY series: 200 business days
+    spy_dates = pd.date_range("2023-01-01", periods=200, freq="B")
+    prices = [400.0] * 200
+    # Day 160: price 350.0 (below 400.0 SMA150)
+    # Day 170: price 450.0 (above SMA150)
+    prices[160] = 350.0
+    prices[170] = 450.0
+    spy_close = pd.Series(prices, index=spy_dates)
+
+    date_below = str(spy_dates[160].date())
+    date_above = str(spy_dates[170].date())
+
+    trades_data = [
+        # Spread 1: AAPL on date_below -> regime 'below', expire exit, qty=1
+        {"timestamp": date_below, "code": "AAPL", "option_type": "call", "strike": 190.0, "expiry": "2023-09-15", "side": "sell", "price": 3.00, "qty": -1, "pnl": 0.0, "entry_date": date_below},
+        {"timestamp": date_below, "code": "AAPL", "option_type": "call", "strike": 200.0, "expiry": "2023-09-15", "side": "buy", "price": 1.00, "qty": 1, "pnl": 0.0, "entry_date": date_below},
+        {"timestamp": "2023-09-15", "code": "AAPL", "option_type": "call", "strike": 190.0, "expiry": "2023-09-15", "side": "expire", "price": 0.0, "qty": -1, "pnl": 300.0, "entry_date": date_below},
+        {"timestamp": "2023-09-15", "code": "AAPL", "option_type": "call", "strike": 200.0, "expiry": "2023-09-15", "side": "expire", "price": 0.0, "qty": 1, "pnl": -100.0, "entry_date": date_below},
+
+        # Spread 2: MSFT on date_above -> regime 'above', rule-based close exit, qty=2
+        {"timestamp": date_above, "code": "MSFT", "option_type": "call", "strike": 320.0, "expiry": "2023-09-29", "side": "sell", "price": 5.00, "qty": -2, "pnl": 0.0, "entry_date": date_above},
+        {"timestamp": date_above, "code": "MSFT", "option_type": "call", "strike": 330.0, "expiry": "2023-09-29", "side": "buy", "price": 2.00, "qty": 2, "pnl": 0.0, "entry_date": date_above},
+        {"timestamp": "2023-09-20", "code": "MSFT", "option_type": "call", "strike": 320.0, "expiry": "2023-09-29", "side": "close", "price": 2.00, "qty": -2, "pnl": 600.0, "entry_date": date_above},
+        {"timestamp": "2023-09-20", "code": "MSFT", "option_type": "call", "strike": 330.0, "expiry": "2023-09-29", "side": "close", "price": 1.00, "qty": 2, "pnl": -200.0, "entry_date": date_above},
+
+        # Unfilled / margin rejected row -> must be ignored
+        {"timestamp": date_above, "code": "NVDA", "option_type": "", "strike": 0.0, "expiry": "", "side": "rejected_margin", "price": 0.0, "qty": 0, "pnl": 0.0, "entry_date": date_above},
+    ]
+    trades_df = pd.DataFrame(trades_data)
+
+    res = apply_costs_and_regime(trades_df, spy_close)
+    print("apply_costs_and_regime output:")
+    print(res.to_string())
+
+    assert len(res) == 2, f"Expected 2 spreads, got {len(res)}"
+
+    # Check Spread 1 (AAPL, date_below)
+    row_aapl = res[res["code"] == "AAPL"].iloc[0]
+    assert row_aapl["entry_credit"] == 2.00, f"Expected credit 2.00, got {row_aapl['entry_credit']}"
+    assert row_aapl["pnl_zero"] == 200.0, f"Expected pnl_zero 200.0, got {row_aapl['pnl_zero']}"
+    # Standard: 200 - (2 * 5.0 * 1) = 190.0 (expire exit pays 0)
+    assert row_aapl["pnl_standard"] == 190.0, f"Expected pnl_standard 190.0, got {row_aapl['pnl_standard']}"
+    # Ghost: 200 - (0.53 * 2.00 * 100 * 1) = 200 - 106 = 94.0
+    assert row_aapl["pnl_ghost"] == 94.0, f"Expected pnl_ghost 94.0, got {row_aapl['pnl_ghost']}"
+    assert row_aapl["regime"] == "below", f"Expected regime 'below', got {row_aapl['regime']}"
+
+    # Check Spread 2 (MSFT, date_above, qty=2)
+    row_msft = res[res["code"] == "MSFT"].iloc[0]
+    assert row_msft["entry_credit"] == 3.00, f"Expected credit 3.00, got {row_msft['entry_credit']}"
+    assert row_msft["pnl_zero"] == 400.0, f"Expected pnl_zero 400.0, got {row_msft['pnl_zero']}"
+    # Standard: 400 - (2 entry legs * 5 * 2 contracts = 20) - (2 close legs * 5 * 2 contracts = 20) = 360.0
+    assert row_msft["pnl_standard"] == 360.0, f"Expected pnl_standard 360.0, got {row_msft['pnl_standard']}"
+    # Ghost: 400 - (0.53 * 3.00 * 100 * 2 = 318.0) - (20 exit friction) = 62.0
+    assert row_msft["pnl_ghost"] == 62.0, f"Expected pnl_ghost 62.0, got {row_msft['pnl_ghost']}"
+    assert row_msft["regime"] == "above", f"Expected regime 'above', got {row_msft['regime']}"
+
+    # Verify metrics helper
+    m_insuf = compute_split_metrics(pd.Series([10.0, 20.0]))
+    assert m_insuf["notes"] == "insufficient evidence"
+    assert m_insuf["spread_count"] == 2
+    assert m_insuf["avg_pnl"] == 15.0
+    assert m_insuf["win_rate"] == 1.0
+    assert m_insuf["worst_single_spread"] == 10.0
+    assert m_insuf["max_drawdown"] == 0.0
+
+    m_dd = compute_split_metrics(pd.Series([100.0, -150.0, 20.0]))
+    assert m_dd["worst_single_spread"] == -150.0
+    assert m_dd["max_drawdown"] == -150.0
+
+    print("ALL ASSERTS PASSED: entry_credit, all 3 cost levels, both regimes, scaling, and metrics.")
+
+
 if __name__ == "__main__":
-    main()
+    if "--self-test" in sys.argv:
+        run_self_test()
+    else:
+        main()
