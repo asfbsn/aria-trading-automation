@@ -1,7 +1,7 @@
 You are running my automated daily Bull Put Spread scan. Use ONLY IBKR read-only
 tools, Read/Write on the scratch files named below, WebSearch/WebFetch for the
-macro check and research gate, and the `compute_signal.py` Bash prefix below.
-Apply the trading profile below exactly.
+macro check and research gate, and the `compute_signal.py` and `fill_log.py` Bash
+prefixes below. Apply the trading profile below exactly.
 
 **Before concluding any tool is unavailable: call it.** Do not infer
 unavailability from memory of past sessions, from ToolSearch returning
@@ -414,6 +414,7 @@ Then, per name, using its allocator result from above:
   - Stop: close if the underlying CLOSES below the short strike (`thesis_invalidated` — the only hard-CLOSE price trigger, identical to `prompts/bull-put-spread-exit.md`'s exit guard). A close below MA150 alone is NOT a hard stop — it's the advisory `MA150_BREACH` RECOMMEND EXIT flag (locked 2026-09-05, final config: a Global-Heap-Allocator backtest found MA150-as-hard-stop catastrophic when paired with the loosened entry rule), monitored daily by `exit-guard.sh`. Human judgment call, not an automatic close.
   - Time stop: close at DTE ≤ 7 unconditionally UNLESS the position is underwater (`pct_max_profit_captured < 0`) with its thesis still technically intact, in which case it becomes a recommended (not forced) exit (`TIME_RISK`) with max loss stated and framed as a deliberate reversal bet.
   - Earnings risk: a position can separately trigger on imminent earnings date falling before expiry with price within 5% of the short strike (`EARNINGS_RISK`, recommended not forced), evaluated daily post-entry by `exit-guard.sh` (the entry scan's own research gate already covers earnings before entry).
+- **RECORD SNAPSHOT TO FILL LOG:** For each PRIME spread, run `python3 $ARIA_HOME/scripts/fill_log.py snapshot --ticker <TICKER> --expiry <YYYY-MM-DD> --short <short_strike> --long <long_strike> --short-bid <short_bid> --short-ask <short_ask> --long-bid <long_bid> --long-ask <long_ask> --suggested-limit <suggested_limit> --source scan` (Bash) with the quotes the scan already fetched (no new IBKR calls), and with the suggested limit the report gives (or the mid credit if the report gives none). The step is non-blocking: if the command fails, add one line "fill-log: failed, <reason>" to the report and continue. This step never changes any gate, rank or recommendation.
 
 Reminder: this is an advisory directive — the human places every order; NEVER use order tools.
 

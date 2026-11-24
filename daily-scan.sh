@@ -124,6 +124,7 @@ CLAUDE_MODEL="${CLAUDE_MODEL:-claude-sonnet-5-5}"
 # dynamic chain-driven width) and portfolio guards (sector diversification;
 # position count now floats by geometry instead of a fixed cap); still zero
 # order-placement capability.
+# fill_log.py: records leg quotes, limits, and fills for spread execution tracking.
 CLAUDE_ALLOWED_TOOLS_BASE="\
 Read(/${ARIA_HOME}/data/universe.csv),\
 Read(/${ARIA_HOME}/state/scratch/prescreen_*.json),\
@@ -137,7 +138,8 @@ mcp__claude_ai_Interactive_Brokers_IBKR__get_price_snapshot,\
 mcp__claude_ai_Interactive_Brokers_IBKR__get_price_history,\
 mcp__claude_ai_Interactive_Brokers_IBKR__get_account_summary,\
 mcp__claude_ai_Interactive_Brokers_IBKR__get_account_positions,\
-Bash(python3 ${ARIA_HOME}/scripts/compute_signal.py:*)"
+Bash(python3 ${ARIA_HOME}/scripts/compute_signal.py:*),\
+Bash(python3 ${ARIA_HOME}/scripts/fill_log.py:*)"
 CLAUDE_ALLOWED_TOOLS="${CLAUDE_ALLOWED_TOOLS:-$CLAUDE_ALLOWED_TOOLS_BASE}"
 
 # If true, exit early (no scan) when the screener constituents are byte-identical

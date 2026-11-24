@@ -37,6 +37,7 @@ CLAUDE_MODEL="${CLAUDE_MODEL:-claude-sonnet-5-5}"
 # We deliberately do NOT allow any order-placement/modification tools.
 # WebSearch: earnings-proximity check for the new RECOMMEND EXIT escalation layer
 # (read-only, best-effort; still zero order-placement capability).
+# fill_log.py: records leg quotes, limits, and fills for spread execution tracking.
 CLAUDE_ALLOWED_TOOLS_BASE="\
 Edit(/${ARIA_HOME}/state/scratch/signal_input_*.json),\
 Edit(/${ARIA_HOME}/state/scratch/exit_guard_positions_*.json),\
@@ -46,7 +47,8 @@ mcp__claude_ai_Interactive_Brokers_IBKR__search_contracts,\
 mcp__claude_ai_Interactive_Brokers_IBKR__get_price_history,\
 mcp__claude_ai_Interactive_Brokers_IBKR__get_price_snapshot,\
 Bash(python3 ${ARIA_HOME}/scripts/compute_exit_signal.py:*),\
-Bash(python3 ${ARIA_HOME}/scripts/detect_early_assignment.py:*)"
+Bash(python3 ${ARIA_HOME}/scripts/detect_early_assignment.py:*),\
+Bash(python3 ${ARIA_HOME}/scripts/fill_log.py:*)"
 CLAUDE_ALLOWED_TOOLS="${CLAUDE_ALLOWED_TOOLS:-$CLAUDE_ALLOWED_TOOLS_BASE}"
 
 # Load user overrides if present. Auth note: see .env's own comment — do NOT

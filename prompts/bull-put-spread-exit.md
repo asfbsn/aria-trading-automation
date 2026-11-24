@@ -1,6 +1,7 @@
 You are running an exit-guard check on open Bull Put Spread positions. Use ONLY
-IBKR read-only tools, WebSearch for earnings checks, plus the two Bash/Write
-operations below. NEVER use order tools (`create_order_instruction`,
+IBKR read-only tools, WebSearch for earnings checks, plus the Bash/Write
+operations below (detect_early_assignment.py, fill_log.py, and
+compute_exit_signal.py). NEVER use order tools (`create_order_instruction`,
 `delete_order_instruction`, etc.) or any order-placement/modification tool —
 this is purely advisory, read-only monitoring.
 
@@ -44,6 +45,11 @@ connected."
    positive, equal magnitude), and short strike ABOVE long strike. Unpaired
    or ambiguous option legs are NOT treated as spreads — list them separately
    as "unpaired legs — verify manually" instead of guessing a pairing.
+
+   **Record spread fills to fill log:** For each validated spread, run
+   `python3 $ARIA_HOME/scripts/fill_log.py fill --ticker <TICKER> --expiry <expiry> --short <short_strike> --long <long_strike> --fill-credit <short average_price minus long average_price> [--contracts <contracts>]` (Bash)
+   with the average_price values already obtained from `get_account_positions`.
+   This step is non-blocking: if the call fails, note the failure in the report and continue.
    If the account holds ZERO option legs at all (not just zero valid spread
    pairs), output (prefixed by any `EARLY_ASSIGNMENT_DETECTED:` lines from
    above, if present):
