@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Git commit-msg hook: reject commits touching >2 code files without delegation.
+# Orchestrator sessions built multi-file changes themselves instead of delegating
+# (task-observer observation 0046).
+set -euo pipefail
+
+merge_head="$(git rev-parse --git-path MERGE_HEAD)"
+if [ -e "$merge_head" ]; then
+    exit 0
+fi
+
+code_files=()
+while IFS= read -r -d '' path; do
+    [ -z "$path" ] && continue
+    if [[ "$path" =~ \.(py|sh|js|mjs|ts)$ ]] || [[ "$path" =~ ^prompts/.*\.md$ ]]; then
+        code_files+=("$path")
+    fi
+done < <(git diff --cached --name-only --diff-filter=ACMRD -z)
+
+count="${#code_files[@]}"
+if [ "$count" -le 2 ]; then
+    exit 0
+fi
+
+msg_file="${1:-}"
+if [ -n "$msg_file" ] && [ -f "$msg_file" ]; then
+    regex='^Delegate-Job:[[:space:]]+[^[:space:]]+'
+    while IFS= read -r line || [ -n "$line" ]; do
+        [[ "$line" =~ ^# ]] && continue
+        if [[ "$line" =~ $regex ]]; then
+            exit 0
+        fi
+    done < "$msg_file"
+fi
+
+{
+    echo "Commit rejected: touches $count code files (maximum allowed without delegation: 2)."
+    echo "Staged code files:"
+    for f in "${code_files[@]}"; do
+        echo "  - $f"
+    done
+    echo ""
+    echo "Ways forward:"
+    echo "  1. Delegate the work through ./run_agent.sh and add a line 'Delegate-Job: <agy or codex log path>' to the message"
+    echo "  2. Split the commit into commits of 2 code files or fewer"
+    echo "  3. As an owner override only: git commit --no-verify"
+} >&2
+
+exit 1
