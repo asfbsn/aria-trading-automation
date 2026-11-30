@@ -53,3 +53,9 @@ Anything between counts as insufficient evidence.
 
 A PASS only permits a separate proposal to add ETFs to the Ghost shadow universe. It never changes the live universe directly.
 Stop after the 10 sessions. Never extend because of the result.
+
+## Outcome (2026-11-30): closed, rejected on Part A
+
+Part A ran once (run 20261124T063659Z_447fcb682bff, commit 2ded0d7). The 11 ETFs produced 32 strict 7-of-7 entries from 2023-01-01 to 2026-11-20, about 8 a year (0.7 a month). XLE and XLRE produced none. The single-stock Ghost universe accrues about 12 liquid entries a month, so the ETFs cannot shorten the confirmation timeline in a material way, even at a 100% liquidity pass rate.
+
+The owner closed the proposal on 2026-11-30. Part B was not built and never runs. This is an owner decision on Part A, not the Part B stopping rule, which was never reached. No live change.

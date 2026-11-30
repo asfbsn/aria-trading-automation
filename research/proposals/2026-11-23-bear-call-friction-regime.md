@@ -57,3 +57,14 @@ Reject the bear side for further work if structural_2of3 average P&L per spread 
 Otherwise, the outcome is "worth a Ghost shadow test". This outcome never authorizes a live change. Live gates do not change from this test in any outcome.
 
 The run consists of one execution through research/registration_runner.py. A rerun after seeing results requires a new proposal.
+
+## Outcome (2026-11-30): parked, no Ghost lane
+
+The run executed once (run 20261124T063524Z_e227c909b36b, commit 2ded0d7). Primary metric, Window B structural_2of3, SPY below MA150, standard friction: 31 spreads, +$6.19 average per spread, 95% confidence interval about -$109 to +$121 (sd $326). The stopping rule does not reject it, so the rule's outcome is "worth a Ghost shadow test". Under the ghost-stressed cost the same split averages -$83.69.
+
+The owner parked the bear side on 2026-11-30: no Ghost lane is built. Unpark condition: the live fill log (scripts/fill_log.py) shows real entry costs near the standard model instead of the ghost-stressed one.
+
+Baseline note. The prior evidence in section 1 came from code at commit 1393771. That code, rerun on 2026-11-30 data, reproduces those spread counts exactly (Window A 12/77, Window B 22/140), so yfinance revisions only move the averages. The counts in this run differ because of later code changes:
+- e658f96 (2026-09-19) changed the bear default gate from all 7 checks to the 5 explicit BEAR_DEFAULT_GATE_KEYS, matching the bull change in 6079637. The "current" tier therefore means a different gate now. Window A current went from 12 to 42 spreads, and Window B current from 20 to 84.
+- 536c012 (2026-09-10) and dc94079 (2026-09-15) fixed the shared RSI, candle and MA150 logic. structural_2of3 went from 77 to 69 (Window A) and from 140 to 131 (Window B).
+- The cost script counts one spread per tier that was still open at the window end (HD 2026-07-14 in current, MCD 2026-07-07 in structural_2of3) with zero P&L. Both are in the "above" split, so the primary metric does not change.
