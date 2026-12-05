@@ -79,8 +79,8 @@ if ! flock -n 9; then
   exit 0
 fi
 # Redundant cron fires (the backup minute, or the other DST-offset hour) must be harmless: if today's
-# marks already completed, do nothing.
-if [ "${FORCE_RUN:-false}" != "true" ] && [ -f "$ERR_FILE" ] && grep -qF '] Done → ' "$ERR_FILE"; then
+# marks already completed (or skipped for an early close), do nothing.
+if [ "${FORCE_RUN:-false}" != "true" ] && [ -f "$ERR_FILE" ] && { grep -qF '] Done → ' "$ERR_FILE" || grep -qF '] Early-close skip → ' "$ERR_FILE"; }; then
   echo "[$RUN_TS] Already completed today; skip." >>"$ERR_FILE"
   exit 0
 fi
@@ -100,6 +100,17 @@ if [ "${FORCE_RUN:-false}" != "true" ]; then
   if [ -f "$HOLIDAYS_FILE" ] && grep -qx "$TODAY" "$HOLIDAYS_FILE"; then
     echo "[$RUN_TS] $TODAY is a US market holiday. Skip." >>"$ERR_FILE"
     notify "ARIA Ghost System (Marks) skipped" "$TODAY — US market holiday"
+    exit 0
+  fi
+  IS_EARLY_CLOSE="$(PYTHONPATH="$ARIA_HOME" "$ARIA_HOME/scripts/backtest/.venv/bin/python3" - "$TODAY" <<'PY'
+import sys
+from scripts.ghost.ghost_fill_logger import is_early_close
+print('true' if is_early_close(sys.argv[1]) else 'false')
+PY
+  )"
+  if [ "$IS_EARLY_CLOSE" = "true" ]; then
+    echo "[$RUN_TS] Early-close skip → $TODAY closes 13:00 ET; no marks on half-days." >>"$ERR_FILE"
+    notify "ARIA Ghost System (Marks) skipped" "$TODAY — early close (13:00 ET)"
     exit 0
   fi
   # 10#$(...) forces base-10 parsing — "0900" as a bare int is invalid octal.

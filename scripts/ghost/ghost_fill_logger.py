@@ -84,6 +84,15 @@ RAW_FIELDS = ['run_id', 'candidate_id', 'attempt_n', 'ts_utc', 'outcome', 'reaso
 ] + ['in_rth', 'in_rth_claim_agrees', 'quote_skew_seconds', 'resolved_dte', 'old_rule_would_match', 'input_json']
 
 
+def is_early_close(day):
+    """Return True if `day` (a date or YYYY-MM-DD str) is a scheduled 13:00 ET early close."""
+    if isinstance(day, str):
+        day = date.fromisoformat(day)
+    yesterday = day - timedelta(days=1)
+    return ((day.month, day.day) in ((7, 3), (12, 24)) or
+            (day.month == 11 and day.weekday() == 4 and 22 <= yesterday.day <= 28))
+
+
 def in_regular_hours(now, holiday_text):
     local = now.astimezone(ZoneInfo('America/New_York'))
     day = local.date()
@@ -93,9 +102,7 @@ def in_regular_hours(now, holiday_text):
         return False
     if local.weekday() >= 5 or day.isoformat() in holidays:
         return False
-    yesterday = day - timedelta(days=1)
-    early = ((day.month, day.day) in ((7, 3), (12, 24)) or
-             (day.month == 11 and day.weekday() == 4 and 22 <= yesterday.day <= 28))
+    early = is_early_close(day)
     return time(9, 30) <= local.time() < time(13 if early else 16)
 
 
@@ -497,6 +504,13 @@ def self_test():
             # earlier checks keep their own reasons: a crossed quote is reported as crossed, not as a live-gate reject
             res = record({**base, 'candidate_id': 'crossed', 'short_bid': 2.3, 'short_ask': 2.2, 'short_open_interest': None})
             assert res['reason'] == 'short_crossed_quotes', res
+        def early_close_dates():
+            assert is_early_close(date(2026, 11, 27)) is True
+            assert is_early_close(date(2026, 12, 24)) is True
+            assert is_early_close(date(2026, 12, 3)) is False
+            assert is_early_close('2026-11-27') is True
+            assert is_early_close('2026-12-24') is True
+            assert is_early_close('2026-12-03') is False
         for label, check in [('valid arithmetic', valid), ('20-second skew rejected', skew),
                              ('10-second skew accepted under widened threshold', skew_within_widened_threshold),
                              ('no exact match', resolution), ('expiry window and monthly metadata', expiry_window),
@@ -513,7 +527,8 @@ def self_test():
                              ('live gate: OI < 100 rejected per leg, raw row kept', gate_open_interest_rejects),
                              ('live gate: missing/invalid OI rejected', gate_open_interest_missing_rejects),
                              ('live gate: rejection precedence (OI missing > spread > OI low)', gate_precedence),
-                             ('live gate: crossed quotes keep their own reason', gate_after_crossed_quotes)]:
+                             ('live gate: crossed quotes keep their own reason', gate_after_crossed_quotes),
+                             ('is_early_close dates', early_close_dates)]:
             try:
                 check()
                 print(f'PASS: {label}')

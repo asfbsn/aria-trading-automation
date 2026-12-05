@@ -36,14 +36,14 @@ except ImportError:
     MARK_FIELDS = (
         'run_id mark_date candidate_id ticker dte short_mid long_mid '
         'cost_to_close_mid cost_to_close_natural displayed_crossing_cost_per_leg_close '
-        'unrealized_pnl_mid pct_max_profit_captured regime regime_data_available '
+        'unrealized_pnl_mid pct_max_profit_captured mark_basis regime regime_data_available '
         'premium_stop_triggered profit_target_triggered time_stop_triggered '
         'code_version_hash git_head git_dirty'
     ).split()
     EXIT_FIELDS = (
         'run_id exit_date candidate_id ticker trade_date dte_at_exit '
         'exit_reason credit_mid cost_to_close_mid cost_to_close_natural '
-        'displayed_crossing_cost_per_leg_close realized_pnl_mid pct_max_profit_captured '
+        'displayed_crossing_cost_per_leg_close realized_pnl_mid pct_max_profit_captured mark_basis '
         'regime regime_data_available code_version_hash git_head git_dirty'
     ).split()
 
@@ -445,6 +445,7 @@ def self_test() -> int:
                 'mark_date': mark_date,
                 'cost_to_close_mid': cost_to_close_mid,
                 'unrealized_pnl_mid': 0.0,
+                'mark_basis': 'mid',
             })
 
         # Helper to seed synthetic exits
@@ -457,6 +458,7 @@ def self_test() -> int:
                 'exit_date': exit_date,
                 'cost_to_close_mid': cost_to_close_mid,
                 'realized_pnl_mid': realized_pnl_mid,
+                'mark_basis': 'mid',
             })
 
         # Case 1: Single position lifecycle exact numbers

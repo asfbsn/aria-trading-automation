@@ -7,8 +7,8 @@ from the logger module's own field list at run time (nothing is hard-coded here)
 pending schema change at once (Item 4 bar/structural columns and the later liquidity-gate columns).
 
 Safety: dry-run by default (--apply writes). Refuses if a Ghost scan/mark wrapper holds its lock. Existing
-columns are matched by NAME and every value is preserved; new columns are filled with ''. A column present in a
-ledger but absent from the target aborts the whole run (nothing is dropped). The original file is archived as
+columns are matched by NAME and every value is preserved; new columns are filled with '' (or column defaults
+such as 'mid' for mark_basis). A column present in a ledger but absent from the target aborts the whole run (nothing is dropped). The original file is archived as
 <stem>_stale_header_<date>_pre_migration.csv.bak (never overwritten) before the migrated file replaces it.
 Run with scripts/backtest/.venv/bin/python3.
 """
@@ -62,6 +62,9 @@ def plan_one(path: Path, target: list[str]) -> dict:
             'added': [c for c in target if c not in header]}
 
 
+ADDED_COLUMN_DEFAULTS = {'mark_basis': 'mid'}
+
+
 def build_migrated(path: Path, target: list[str], plan: dict) -> Path:
     """Write the migrated copy next to the original (same dir, so os.replace is atomic) and verify it."""
     old_header, data = plan['header'], plan['data']
@@ -73,7 +76,7 @@ def build_migrated(path: Path, target: list[str], plan: dict) -> Path:
             writer = csv.writer(handle)
             writer.writerow(target)
             for row in data:
-                writer.writerow([row[idx[c]] if c in idx else '' for c in target])
+                writer.writerow([row[idx[c]] if c in idx else ADDED_COLUMN_DEFAULTS.get(c, '') for c in target])
             handle.flush()
             os.fsync(handle.fileno())
         with tmp.open(newline='', encoding='utf-8') as handle:
@@ -82,9 +85,12 @@ def build_migrated(path: Path, target: list[str], plan: dict) -> Path:
             new_rows = list(reader)
         assert new_header == target, 'migrated header mismatch'
         assert len(new_rows) == len(data), f'row count changed {len(data)} -> {len(new_rows)}'
+        added_defaults = {c: ADDED_COLUMN_DEFAULTS[c] for c in target if c not in idx and c in ADDED_COLUMN_DEFAULTS}
         for old, new in zip(data, new_rows):
             for name, i in idx.items():
                 assert new[target.index(name)] == old[i], f'value changed in column {name}'
+            for name, default in added_defaults.items():
+                assert new[target.index(name)] == default, f'default mismatch in added column {name}'
         shutil.copymode(path, tmp)
         return tmp
     except BaseException:
@@ -170,17 +176,19 @@ def _self_test() -> None:
                 w.writerow(header)
                 w.writerows(rows)
 
-        # marks/exits/raw: old = current minus the Item-4 columns (and one with an embedded newline cell)
+        # marks/exits/raw: old = current minus the Item-4 columns + mark_basis (and one with an embedded newline cell)
         new_cols = [c for c in ghost_exit_logger.STRUCTURAL_FIELDS if c in (
             'structural_source', 'bars_status', 'bars_provided', 'bar_close', 'bar_rsi20', 'bar_ma150',
             'check_short_strike_breached', 'check_broke_ma150_support', 'check_bearish_candle',
             'check_rsi_overbought', 'check_volume_confirmed_breakdown')]
-        old_marks = [c for c in targets['ghost_marks.csv'] if c not in new_cols]
+        missing_cols = new_cols + ['mark_basis']
+        old_marks = [c for c in targets['ghost_marks.csv'] if c not in missing_cols]
         row = [f'v{i}' for i in range(len(old_marks))]
         row[old_marks.index('ticker')] = 'AAA\nBBB'          # embedded newline must survive
         write('ghost_marks.csv', old_marks, [row, row])
-        old_exits = [c for c in targets['ghost_exits.csv'] if c not in new_cols]
-        write('ghost_exits.csv', old_exits, [])
+        old_exits = [c for c in targets['ghost_exits.csv'] if c not in missing_cols]
+        exit_row = [f'e{i}' for i in range(len(old_exits))]
+        write('ghost_exits.csv', old_exits, [exit_row])
         write('ghost_entries.csv', targets['ghost_entries.csv'], [['x'] * len(targets['ghost_entries.csv'])])
         # dry run changes nothing
         before = {p.name: p.read_bytes() for p in state.iterdir()}
@@ -194,7 +202,13 @@ def _self_test() -> None:
         assert rd[0] == targets['ghost_marks.csv'] and len(rd) == 3
         assert rd[1][rd[0].index('ticker')] == 'AAA\nBBB'
         assert all(rd[1][rd[0].index(c)] == '' for c in new_cols)
+        assert rd[1][rd[0].index('mark_basis')] == 'mid'
         assert rd[1][rd[0].index('run_id')] == row[old_marks.index('run_id')]
+        with (state / 'ghost_exits.csv').open(newline='', encoding='utf-8') as h:
+            ex_rd = list(csv.reader(h))
+        assert ex_rd[0] == targets['ghost_exits.csv'] and len(ex_rd) == 2
+        assert all(ex_rd[1][ex_rd[0].index(c)] == '' for c in new_cols)
+        assert ex_rd[1][ex_rd[0].index('mark_basis')] == 'mid'
         assert (state / 'ghost_marks_stale_header_2026-10-02_pre_migration.csv.bak').exists()
         assert (state / 'ghost_exits_stale_header_2026-10-02_pre_migration.csv.bak').exists()
         assert not (state / 'ghost_entries_stale_header_2026-10-02_pre_migration.csv.bak').exists()

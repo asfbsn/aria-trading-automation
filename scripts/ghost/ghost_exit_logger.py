@@ -59,12 +59,12 @@ check_short_strike_breached check_broke_ma150_support check_bearish_candle
 check_rsi_overbought check_volume_confirmed_breakdown'''.split()
 MARK_FIELDS = '''run_id mark_date candidate_id ticker dte short_mid long_mid
 cost_to_close_mid cost_to_close_natural displayed_crossing_cost_per_leg_close
-unrealized_pnl_mid pct_max_profit_captured regime regime_data_available
+unrealized_pnl_mid pct_max_profit_captured mark_basis regime regime_data_available
 premium_stop_triggered profit_target_triggered time_stop_triggered''' \
     .split() + STRUCTURAL_FIELDS + '''code_version_hash git_head git_dirty'''.split()
 EXIT_FIELDS = '''run_id exit_date candidate_id ticker trade_date dte_at_exit
 exit_reason credit_mid cost_to_close_mid cost_to_close_natural
-displayed_crossing_cost_per_leg_close realized_pnl_mid pct_max_profit_captured
+displayed_crossing_cost_per_leg_close realized_pnl_mid pct_max_profit_captured mark_basis
 regime regime_data_available''' \
     .split() + STRUCTURAL_FIELDS + '''code_version_hash git_head git_dirty'''.split()
 # effective_settled_close_json: the settled_close dict actually used for this
@@ -147,14 +147,29 @@ def validate(data, holiday_text):
     if str(data.get('market_data_type', '')).strip().lower() not in {'live', 'real-time', 'realtime', 'real_time', '1'}:
         return values, 'market_data_not_live_or_missing'
     for leg in ('short', 'long'):
-        for side in ('bid', 'ask'):
-            value = data.get(f'{leg}_{side}')
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
-                return values, f'{leg}_{side}_missing_or_nonpositive_or_nonfinite'
-        bid, ask = data[f'{leg}_bid'], data[f'{leg}_ask']
+        ask = data.get(f'{leg}_ask')
+        if isinstance(ask, bool) or not isinstance(ask, (int, float)) or not math.isfinite(ask) or ask <= 0:
+            return values, f'{leg}_ask_missing_or_nonpositive_or_nonfinite'
+        raw_bid = data.get(f'{leg}_bid')
+        if raw_bid is None:
+            bid = 0.0
+            bid_imputed = True
+        elif isinstance(raw_bid, bool) or not isinstance(raw_bid, (int, float)) or not math.isfinite(raw_bid) or raw_bid < 0:
+            return values, f'{leg}_bid_missing_or_nonpositive_or_nonfinite'
+        elif raw_bid == 0:
+            bid = 0.0
+            bid_imputed = True
+        else:
+            bid = raw_bid
+            bid_imputed = False
         mid = bid / 2 + ask / 2
-        if not 0 < bid <= mid <= ask:
-            return values, f'{leg}_crossed_quotes'
+        if bid_imputed:
+            if not 0 <= bid <= mid <= ask:
+                return values, f'{leg}_crossed_quotes'
+        else:
+            if not 0 < bid <= mid <= ask:
+                return values, f'{leg}_crossed_quotes'
+        values[f'{leg}_bid_imputed'] = bid_imputed
         values[f'{leg}_mid'] = mid
         values[f'{leg}_spread_abs'] = ask - bid
     return values, ''
@@ -208,14 +223,22 @@ def log_observation(raw_bytes, state_dir, holiday_text):
                 if not math.isfinite(credit) or credit <= 0:
                     raise ValueError('Accepted entry has invalid credit_mid')
                 dte = (date.fromisoformat(entry['resolved_expiry']) - date.fromisoformat(data['mark_date'])).days
+                any_bid_imputed = values['short_bid_imputed'] or values['long_bid_imputed']
+                mark_basis = 'natural_no_bid' if any_bid_imputed else 'mid'
                 mid = values['short_mid'] - values['long_mid']
-                natural = data['short_ask'] - data['long_bid']
-                pnl = credit - mid
+                long_bid = 0.0 if values['long_bid_imputed'] else data['long_bid']
+                natural = data['short_ask'] - long_bid
+                # With an imputed 0 bid, per-leg mid (ask/2) can yield a negative spread mid
+                # off a wide/junk long ask and falsely trigger profit_target; use executable natural close cost.
+                spread_mark = max(natural, 0.0) if any_bid_imputed else mid
+                pnl = credit - spread_mark
                 # Bound on DISPLAYED-quote crossing cost, not an observed fill.
-                values.update(cost_to_close_mid=mid, cost_to_close_natural=natural,
-                              displayed_crossing_cost_per_leg_close=(natural - mid) / 2,
+                # cost_to_close_mid holds the mark actually used, so every reader (e.g. portfolio equity)
+                # stays consistent with pnl; raw per-leg mids remain in short_mid/long_mid and input_json.
+                values.update(cost_to_close_mid=spread_mark, cost_to_close_natural=natural,
+                              displayed_crossing_cost_per_leg_close=(natural - spread_mark) / 2,
                               credit_mid=credit, unrealized_pnl_mid=pnl,
-                              pct_max_profit_captured=pnl / credit, dte=dte)
+                              pct_max_profit_captured=pnl / credit, mark_basis=mark_basis, dte=dte)
 
                 # Distinct timestamps:
                 # 1. Settled close timestamp & session date: evidence from the last
@@ -252,7 +275,7 @@ def log_observation(raw_bytes, state_dir, holiday_text):
                 signal_payload = {
                     'ticker': entry['ticker'], 'bars': bars, 'initial_credit': credit,
                     'entry_date': entry['trade_date'], 'mark_date': data['mark_date'],
-                    'contracts': 1, 'current_mark': mid, 'dte': dte,
+                    'contracts': 1, 'current_mark': spread_mark, 'dte': dte,
                     'short_strike': float(entry['resolved_short_strike']),
                     'settled_close': settled_close,
                 }
@@ -432,11 +455,11 @@ def self_test():
                 git_head='test', git_dirty=False)
     failures = 0
     with tempfile.TemporaryDirectory(prefix='ghost-exit-self-test-') as temp:
-        def seed(state, candidate='first', expiry='2026-10-16'):
+        def seed(state, candidate='first', expiry='2026-10-16', credit_mid=2):
             state.mkdir(exist_ok=True)
             append(state / 'ghost_entries.csv', ENTRY_FIELDS,
                    dict(candidate_id=candidate, ticker='TEST', trade_date='2026-09-16',
-                        credit_mid=2, resolved_expiry=expiry, resolved_short_strike=100))
+                        credit_mid=credit_mid, resolved_expiry=expiry, resolved_short_strike=100))
 
         def record(state, data=None, bars=False):
             data = base if data is None else data
@@ -481,6 +504,7 @@ def self_test():
                     cost_to_close_natural=1.2, displayed_crossing_cost_per_leg_close=.1,
                     unrealized_pnl_mid=1, pct_max_profit_captured=.5, dte=29).items():
                 assert math.isclose(float(row[key]), expected, abs_tol=1e-12), key
+            assert row['mark_basis'] == 'mid'
             for key in ('premium_stop_triggered', 'profit_target_triggered', 'time_stop_triggered'):
                 assert row[key] == 'False', key
 
@@ -493,6 +517,7 @@ def self_test():
             exits = rows(state / 'ghost_exits.csv')
             assert len(exits) == 1
             assert exits[0]['exit_reason'] == expected
+            assert exits[0]['mark_basis'] == 'mid'
             assert exits[0]['trade_date'] == '2026-09-16'
             assert exits[0]['exit_date'] == base['mark_date']
             mid = result['signal']['profit_target']['pct_captured']
@@ -566,7 +591,7 @@ def self_test():
             assert open_candidate_ids(state) == []
 
         def rejected_retry(state):
-            reject(state, {'short_bid': 0}, 'short_bid_missing_or_nonpositive_or_nonfinite')
+            reject(state, {'short_bid': -0.05}, 'short_bid_missing_or_nonpositive_or_nonfinite')
             result = record(state)
             assert result['outcome'] == 'marked'
             assert len(rows(state / 'ghost_marks.csv')) == 1
@@ -779,7 +804,7 @@ def self_test():
             assert res_b['outcome'] == 'exited'
             assert res_b['exit_reason'] == 'structural_breach'
 
-            res_r = record(state, {**base, 'candidate_id': 'cand_reject', 'short_bid': 0, 'settled_close': sc_healthy})
+            res_r = record(state, {**base, 'candidate_id': 'cand_reject', 'short_bid': -0.05, 'settled_close': sc_healthy})
             assert res_r['outcome'] == 'rejected'
 
             raw_obs = rows(state / 'ghost_mark_observations_raw.csv')
@@ -892,8 +917,82 @@ def self_test():
             sat_after = _dt(2026, 9, 19, 17, 0, tzinfo=ny)
             assert get_expected_last_completed_session('2026-09-19', now_ny=sat_after) == '2026-09-18'   # weekend rolls back
 
+        def no_bid_clx_shape_marked(state):
+            seed(state, candidate='clx', credit_mid=0.20)
+            result = record(state, {**base, 'candidate_id': 'clx',
+                                    'short_bid': None, 'short_ask': 0.05,
+                                    'long_bid': None, 'long_ask': 1.55})
+            assert result['outcome'] == 'marked', result
+            assert result['hard_close'] is False
+            row = rows(state / 'ghost_marks.csv')[0]
+            assert row['mark_basis'] == 'natural_no_bid'
+            assert math.isclose(float(row['short_mid']), 0.025, abs_tol=1e-12)
+            assert math.isclose(float(row['long_mid']), 0.775, abs_tol=1e-12)
+            assert math.isclose(float(row['cost_to_close_mid']), 0.05, abs_tol=1e-12)   # the mark used, not the junk -0.75 mid
+            assert math.isclose(float(row['displayed_crossing_cost_per_leg_close']), 0.0, abs_tol=1e-12)
+            assert math.isclose(float(row['cost_to_close_natural']), 0.05, abs_tol=1e-12)
+            assert math.isclose(float(row['unrealized_pnl_mid']), 0.15, abs_tol=1e-12)
+            expected_pct = (0.20 - 0.05) / 0.20
+            assert math.isclose(float(row['pct_max_profit_captured']), expected_pct, abs_tol=1e-12)
+            assert float(row['pct_max_profit_captured']) <= 1.0
+            assert math.isclose(result['signal']['profit_target']['pct_captured'], expected_pct, abs_tol=1e-4)
+
+        def no_bid_explicit_zero_short(state):
+            seed(state, candidate='clx_zero_s', credit_mid=0.20)
+            seed(state, candidate='clx_zero_both', credit_mid=0.20)
+            for cid, long_bid in (('clx_zero_s', None), ('clx_zero_both', 0.0)):
+                result = record(state, {**base, 'candidate_id': cid,
+                                        'short_bid': 0.0, 'short_ask': 0.05,
+                                        'long_bid': long_bid, 'long_ask': 1.55})
+                assert result['outcome'] == 'marked', (cid, result)
+                row = [r for r in rows(state / 'ghost_marks.csv') if r['candidate_id'] == cid][0]
+                assert row['mark_basis'] == 'natural_no_bid'
+                assert math.isclose(float(row['cost_to_close_natural']), 0.05, abs_tol=1e-12)
+                assert math.isclose(float(row['pct_max_profit_captured']), (0.20 - 0.05) / 0.20, abs_tol=1e-12)
+
+        def no_bid_long_only_missing(state):
+            seed(state, candidate='long_only', credit_mid=0.20)
+            result = record(state, {**base, 'candidate_id': 'long_only',
+                                    'short_bid': 0.01, 'short_ask': 0.12,
+                                    'long_bid': None, 'long_ask': 0.34})
+            assert result['outcome'] == 'marked', result
+            row = rows(state / 'ghost_marks.csv')[0]
+            assert row['mark_basis'] == 'natural_no_bid'
+            assert math.isclose(float(row['cost_to_close_natural']), 0.12, abs_tol=1e-12)
+            assert math.isclose(float(row['pct_max_profit_captured']), (0.20 - 0.12) / 0.20, abs_tol=1e-12)
+
+        def no_bid_profit_target_exit(state):
+            result = record(state, {**base, 'short_bid': None, 'short_ask': 0.05,
+                                    'long_bid': None, 'long_ask': 1.55})
+            assert result['outcome'] == 'exited', result
+            assert result['exit_reason'] == 'profit_target'
+            exits = rows(state / 'ghost_exits.csv')
+            assert len(exits) == 1
+            assert exits[0]['exit_reason'] == 'profit_target'
+            assert exits[0]['mark_basis'] == 'natural_no_bid'
+            assert math.isclose(float(exits[0]['cost_to_close_natural']), 0.05, abs_tol=1e-12)
+            assert math.isclose(float(exits[0]['realized_pnl_mid']), 1.95, abs_tol=1e-12)
+            assert math.isclose(float(exits[0]['pct_max_profit_captured']), 1.95 / 2.0, abs_tol=1e-12)
+
+        def no_bid_natural_floored_at_zero(state):
+            seed(state, candidate='floored', credit_mid=0.20)
+            result = record(state, {**base, 'candidate_id': 'floored',
+                                    'short_bid': None, 'short_ask': 0.05,
+                                    'long_bid': 0.10, 'long_ask': 0.20})
+            assert result['outcome'] == 'exited', result
+            assert result['exit_reason'] == 'profit_target'
+            exits = rows(state / 'ghost_exits.csv')
+            assert exits[0]['mark_basis'] == 'natural_no_bid'
+            assert math.isclose(float(exits[0]['realized_pnl_mid']), 0.20, abs_tol=1e-12)
+            assert math.isclose(float(exits[0]['pct_max_profit_captured']), 1.0, abs_tol=1e-12)
+
         cases = [
             ('healthy mark arithmetic and offline regime fail-safe', healthy, '2026-10-16'),
+            ('no-bid CLX shape marked on natural_no_bid basis without fake profit_target', no_bid_clx_shape_marked, '2026-10-16'),
+            ('no-bid explicit 0.0 behaves same as None', no_bid_explicit_zero_short, '2026-10-16'),
+            ('no-bid only long bid missing marks with natural=0.12', no_bid_long_only_missing, '2026-10-16'),
+            ('no-bid natural basis triggers profit_target exit with mark_basis=natural_no_bid', no_bid_profit_target_exit, '2026-10-16'),
+            ('no-bid negative natural close cost floored at 0.0 so pct <= 1.0', no_bid_natural_floored_at_zero, '2026-10-16'),
             ('bars: POSITIVE regime persists informational checks, no behavior change', bars_positive_regime_informational, '2026-10-16'),
             ('bars: NEGATIVE regime without settled_close exits via bars_fallback with explicit source', bars_negative_fallback_breach, '2026-10-16'),
             ('bars: valid settled_close stays authoritative over bars', bars_do_not_override_settled_close, '2026-10-16'),
@@ -951,9 +1050,15 @@ def self_test():
         ]
         for leg in ('short', 'long'):
             for label, changes, reason in [
-                ('zero', {f'{leg}_bid': 0}, f'{leg}_bid_missing_or_nonpositive_or_nonfinite'),
-                ('nonfinite', {f'{leg}_ask': float('inf')}, f'{leg}_ask_missing_or_nonpositive_or_nonfinite'),
-                ('crossed', {f'{leg}_bid': 10}, f'{leg}_crossed_quotes'),
+                ('neither bid nor ask', {f'{leg}_bid': None, f'{leg}_ask': None}, f'{leg}_ask_missing_or_nonpositive_or_nonfinite'),
+                ('missing ask with bid', {f'{leg}_bid': 1.0, f'{leg}_ask': None}, f'{leg}_ask_missing_or_nonpositive_or_nonfinite'),
+                ('zero ask', {f'{leg}_ask': 0}, f'{leg}_ask_missing_or_nonpositive_or_nonfinite'),
+                ('negative bid', {f'{leg}_bid': -0.01}, f'{leg}_bid_missing_or_nonpositive_or_nonfinite'),
+                ('nan bid', {f'{leg}_bid': float('nan')}, f'{leg}_bid_missing_or_nonpositive_or_nonfinite'),
+                ('bool bid', {f'{leg}_bid': False}, f'{leg}_bid_missing_or_nonpositive_or_nonfinite'),
+                ('non-number bid', {f'{leg}_bid': '0.1'}, f'{leg}_bid_missing_or_nonpositive_or_nonfinite'),
+                ('nonfinite ask', {f'{leg}_ask': float('inf')}, f'{leg}_ask_missing_or_nonpositive_or_nonfinite'),
+                ('crossed', {f'{leg}_bid': 0.20, f'{leg}_ask': 0.10}, f'{leg}_crossed_quotes'),
             ]:
                 cases.append((f'{leg} {label} quote rejected',
                               lambda s, c=changes, r=reason: reject(s, c, r), '2026-10-16'))
