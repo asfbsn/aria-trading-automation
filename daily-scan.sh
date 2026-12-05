@@ -68,9 +68,6 @@ HOLIDAYS_FILE="${HOLIDAYS_FILE:-$ARIA_HOME/us-market-holidays.txt}"
 PRESCREEN_TOP_K="${PRESCREEN_TOP_K:-6}"
 LOCK_FILE="${LOCK_FILE:-$ARIA_HOME/state/daily-scan.lock}"
 
-# Claude project dir = where data/universe.csv and scripts/compute_signal.py
-# live (this session's cwd). Run from here so relative paths resolve.
-CLAUDE_PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$HOME/Projects/aria-trading}"
 CLAUDE_BIN="${CLAUDE_BIN:-claude}"
 CLAUDE_MODEL="${CLAUDE_MODEL:-claude-sonnet-5-5}"
 
@@ -125,6 +122,7 @@ CLAUDE_MODEL="${CLAUDE_MODEL:-claude-sonnet-5-5}"
 # position count now floats by geometry instead of a fixed cap); still zero
 # order-placement capability.
 # fill_log.py: records leg quotes, limits, and fills for spread execution tracking.
+# Script entries exist in absolute and relative (scripts/...) form; the session runs from $ARIA_HOME. A command containing $ARIA_HOME is always denied by the permission gate.
 CLAUDE_ALLOWED_TOOLS_BASE="\
 Read(/${ARIA_HOME}/data/universe.csv),\
 Read(/${ARIA_HOME}/state/scratch/prescreen_*.json),\
@@ -139,7 +137,8 @@ mcp__claude_ai_Interactive_Brokers_IBKR__get_price_history,\
 mcp__claude_ai_Interactive_Brokers_IBKR__get_account_summary,\
 mcp__claude_ai_Interactive_Brokers_IBKR__get_account_positions,\
 Bash(python3 ${ARIA_HOME}/scripts/compute_signal.py:*),\
-Bash(python3 ${ARIA_HOME}/scripts/fill_log.py:*)"
+Bash(python3 ${ARIA_HOME}/scripts/fill_log.py:*),\
+Bash(python3 scripts/fill_log.py:*)"
 CLAUDE_ALLOWED_TOOLS="${CLAUDE_ALLOWED_TOOLS:-$CLAUDE_ALLOWED_TOOLS_BASE}"
 
 # If true, exit early (no scan) when the screener constituents are byte-identical
@@ -262,7 +261,7 @@ fi
 # ===========================================================================
 # 3. Headless Claude scan against data/universe.csv
 # ===========================================================================
-cd "$CLAUDE_PROJECT_DIR"
+cd "$ARIA_HOME"
 PROMPT="$(cat "$PROMPT_FILE")"
 
 # Optional TODAY-ONLY priority overlay (e.g. instructor's daily picks). Date-gated

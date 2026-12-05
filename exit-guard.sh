@@ -24,7 +24,6 @@ PROMPT_FILE="${PROMPT_FILE:-$ARIA_HOME/prompts/bull-put-spread-exit.md}"
 HOLIDAYS_FILE="${HOLIDAYS_FILE:-$ARIA_HOME/us-market-holidays.txt}"
 LOCK_FILE="${LOCK_FILE:-$ARIA_HOME/state/exit-guard.lock}"
 
-CLAUDE_PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$HOME/Projects/aria-trading}"
 CLAUDE_BIN="${CLAUDE_BIN:-claude}"
 CLAUDE_MODEL="${CLAUDE_MODEL:-claude-sonnet-5-5}"
 
@@ -38,6 +37,7 @@ CLAUDE_MODEL="${CLAUDE_MODEL:-claude-sonnet-5-5}"
 # WebSearch: earnings-proximity check for the new RECOMMEND EXIT escalation layer
 # (read-only, best-effort; still zero order-placement capability).
 # fill_log.py: records leg quotes, limits, and fills for spread execution tracking.
+# Script entries exist in absolute and relative (scripts/...) form; the session runs from $ARIA_HOME. A command containing $ARIA_HOME is always denied by the permission gate.
 CLAUDE_ALLOWED_TOOLS_BASE="\
 Edit(/${ARIA_HOME}/state/scratch/signal_input_*.json),\
 Edit(/${ARIA_HOME}/state/scratch/exit_guard_positions_*.json),\
@@ -48,7 +48,9 @@ mcp__claude_ai_Interactive_Brokers_IBKR__get_price_history,\
 mcp__claude_ai_Interactive_Brokers_IBKR__get_price_snapshot,\
 Bash(python3 ${ARIA_HOME}/scripts/compute_exit_signal.py:*),\
 Bash(python3 ${ARIA_HOME}/scripts/detect_early_assignment.py:*),\
-Bash(python3 ${ARIA_HOME}/scripts/fill_log.py:*)"
+Bash(python3 ${ARIA_HOME}/scripts/fill_log.py:*),\
+Bash(python3 scripts/detect_early_assignment.py:*),\
+Bash(python3 scripts/fill_log.py:*)"
 CLAUDE_ALLOWED_TOOLS="${CLAUDE_ALLOWED_TOOLS:-$CLAUDE_ALLOWED_TOOLS_BASE}"
 
 # Load user overrides if present. Auth note: see .env's own comment — do NOT
@@ -140,7 +142,7 @@ else
   fi
 fi
 
-cd "$CLAUDE_PROJECT_DIR"
+cd "$ARIA_HOME"
 PROMPT="$(cat "$PROMPT_FILE")"
 
 {

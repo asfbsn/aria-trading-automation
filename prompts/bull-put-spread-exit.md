@@ -5,6 +5,8 @@ compute_exit_signal.py). NEVER use order tools (`create_order_instruction`,
 `delete_order_instruction`, etc.) or any order-placement/modification tool —
 this is purely advisory, read-only monitoring.
 
+**Bash script paths:** where this prompt writes `$ARIA_HOME/...` in a Bash command, write the literal absolute path of your working directory instead (for example `python3 /abs/path/scripts/fill_log.py ...`). Never put `$ARIA_HOME` or any other variable in a Bash command: the permission gate denies it before it runs.
+
 **Before concluding any tool is unavailable: call it.** Do not infer
 unavailability from memory of past sessions, from ToolSearch returning
 nothing (ToolSearch indexes deferred tools; a tool already in your allowed

@@ -3,6 +3,8 @@ tools, Read/Write on the scratch files named below, WebSearch/WebFetch for the
 macro check and research gate, and the `compute_signal.py` and `fill_log.py` Bash
 prefixes below. Apply the trading profile below exactly.
 
+**Bash script paths:** where this prompt writes `$ARIA_HOME/...` in a Bash command, write the literal absolute path of your working directory instead (for example `python3 /abs/path/scripts/fill_log.py ...`). Never put `$ARIA_HOME` or any other variable in a Bash command: the permission gate denies it before it runs.
+
 **Before concluding any tool is unavailable: call it.** Do not infer
 unavailability from memory of past sessions, from ToolSearch returning
 nothing (ToolSearch indexes deferred tools; a tool already in your allowed
