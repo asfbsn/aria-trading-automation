@@ -26,6 +26,7 @@
 #
 # Guards against nested delegation: if a delegated agent tries to call this
 # script again, it exits immediately instead of recursing.
+# Refuses to run in the main checkout (cron executes from it); run from a linked worktree.
 
 set -uo pipefail
 
@@ -33,6 +34,23 @@ if [ -n "${ORCHESTRATOR_AGENT_RUNNING:-}" ]; then
   echo "ERROR: run_agent.sh called from inside a delegated agent (nested delegation blocked)." >&2
   echo "The agent should implement the task directly, not re-delegate." >&2
   exit 1
+fi
+
+# Observation 0129: cron runs the ARIA wrappers from the main checkout, so any
+# uncommitted edit a delegated agent makes there is live at the next cron fire.
+# Delegated jobs must run from a linked worktree:
+#   git worktree add .claude/worktrees/<name> -b <branch> main
+# RUN_AGENT_ALLOW_LIVE_CHECKOUT=1 overrides this, for read-only research prompts only.
+GIT_TOP="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+GIT_COMMON="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+if [ -n "$GIT_TOP" ] && [ "$GIT_COMMON" = "$GIT_TOP/.git" ]; then
+  if [ "${RUN_AGENT_ALLOW_LIVE_CHECKOUT:-}" = "1" ]; then
+    echo "WARNING: delegating in the live checkout $GIT_TOP (RUN_AGENT_ALLOW_LIVE_CHECKOUT=1). Read-only tasks only." >&2
+  else
+    echo "ERROR: run_agent.sh refuses to delegate in the live checkout $GIT_TOP (cron runs from it)." >&2
+    echo "Create a worktree and run from there: git worktree add .claude/worktrees/<name> -b <branch> main" >&2
+    exit 2
+  fi
 fi
 
 AGY_MODELS=(
