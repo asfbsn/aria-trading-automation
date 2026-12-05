@@ -107,15 +107,15 @@ if [ -z "$PROMPT" ]; then
   exit 2
 fi
 
-# graft is session-scoped, not repo-scoped — a delegated backend (opencode/
+# trail (Trail-code, formerly graft) is session-scoped, not repo-scoped — a delegated backend (opencode/
 # agy/codex, each its own process) has zero visibility into this session's
-# context and will default to grep/rg unless explicitly told to use graft.
+# context and will default to grep/rg unless explicitly told to use trail.
 # Structural fix instead of relying on the caller to remember the line every
-# time: auto-prepend it whenever this repo is graft-indexed and the caller
-# hasn't already mentioned graft themselves.
+# time: auto-prepend it whenever this repo is trail- or graft-indexed and the caller
+# hasn't already mentioned trail or graft themselves.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [ -f "$SCRIPT_DIR/graft/INDEX.md" ] && [[ "$PROMPT" != *graft* ]]; then
-  PROMPT="This repo is indexed by graft — use \`graft ask \"<question>\" --source\`, \`graft grep \"<literal>\"\`, \`graft callers <symbol>\` for ALL code search/understanding. Do NOT use grep/rg for locating or understanding code — only graft.
+if { [ -f "$SCRIPT_DIR/.trail/cache/INDEX.md" ] || [ -f "$SCRIPT_DIR/graft/INDEX.md" ]; } && [[ "$PROMPT" != *trail* ]] && [[ "$PROMPT" != *graft* ]]; then
+  PROMPT="This repo is indexed by trail (Trail-code, formerly graft) — use \`trail ask \"<question>\" --source\`, \`trail grep \"<literal>\"\`, \`trail skeleton <file>\`, \`trail callers <symbol>\` for ALL code search/understanding. Do NOT use grep/rg for locating or understanding code — only trail.
 
 $PROMPT"
 fi
