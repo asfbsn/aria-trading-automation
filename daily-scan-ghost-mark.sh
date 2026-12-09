@@ -324,7 +324,7 @@ assert not unexpected, f'Unexpected candidate_ids in observations: {sorted(unexp
 terminal = {row['candidate_id']: row for row in observations}
 counts = Counter(row['outcome'] for row in terminal.values())
 lines = Path(sys.argv[2]).read_text().strip().splitlines()
-summary = re.fullmatch(r'PROCESSED: (\d+) MARKED: (\d+) EXITED: (\d+)', lines[-1] if lines else '')
+summary = re.fullmatch(r'PROCESSED: (\d+) MARKED: (\d+) EXITED: (\d+)', lines[-1].strip().strip('`') if lines else '')  # the prompt shows the line in backticks; the model may copy them
 assert summary, 'Missing or malformed summary line'
 # The ledger, not the model's arithmetic, is the truth (2026-11-05: Sonnet wrote PROCESSED 16 for 17 distinct
 # candidates with every id observed). Coverage is asserted above; a count mismatch is warned, not fatal.
