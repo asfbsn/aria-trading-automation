@@ -515,7 +515,7 @@ unsettled) changes separately. Produce, in order:
 After the report, emit these FIVE lines, each on its own line, in this exact
 order, as the literal last thing you output:
 
-SCREENER_CONSTITUENTS: SYM1,SYM2,SYM3,...
+SCREENER_CONSTITUENTS: SYM1,SYM2,SYM3,...   (every shortlist ticker spelled out, comma-separated. Never a count: `SCREENER_CONSTITUENTS: 156` fails the wrapper's membership check and the whole run is marked FAILED, as on 2026-12-17.)
 SIGNALS_COMPLETED: <MUST be computed as (the exact number of tickers you just
   listed in SCREENER_CONSTITUENTS above) minus SIGNALS_FAILED below — count the
   comma-separated symbols you just wrote, do not use a separately-remembered
